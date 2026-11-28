@@ -19,6 +19,7 @@
                 <ComboBoxItem Content="Schreibmodus: Formel" />
                 <ComboBoxItem Content="Schreibmodus: Text" />
                 <ComboBoxItem Content="Schreibmodus: Graph" />
+                <ComboBoxItem Content="Schreibmodus: Figur" />
             </ComboBox>
             <ToggleButton x:Name="EraserToggle" Content="Radierer" />
             <Button Content="R&#252;ckg&#228;ngig" Click="OnUndo" />
@@ -74,6 +75,7 @@
                     <ComboBoxItem Content="Formel" />
                     <ComboBoxItem Content="Text" />
                     <ComboBoxItem Content="Graph" />
+                    <ComboBoxItem Content="Figur" />
                 </ComboBox>
                 <ComboBox x:Name="AlignBox" IsEnabled="False" Width="210" SelectionChanged="OnAlignChanged">
                     <ComboBoxItem Content="Ausrichtung: automatisch" />
@@ -81,6 +83,7 @@
                     <ComboBoxItem Content="Ausrichtung: Mitte" />
                     <ComboBoxItem Content="Ausrichtung: rechts" />
                 </ComboBox>
+                <Button x:Name="TikzButton" Content="TikZ kopieren" Visibility="Collapsed" Click="OnCopyTikz" />
             </StackPanel>
 
             <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
@@ -108,7 +111,10 @@
                 <TextBox x:Name="XMaxBox" Header="x max" PlaceholderText="auto" Width="70" LostFocus="OnRangeChanged" />
                 <TextBox x:Name="YMinBox" Header="y min" PlaceholderText="auto" Width="70" LostFocus="OnRangeChanged" />
                 <TextBox x:Name="YMaxBox" Header="y max" PlaceholderText="auto" Width="70" LostFocus="OnRangeChanged" />
-                <Button Content="TikZ kopieren" VerticalAlignment="Bottom" Click="OnCopyTikz" />
+                <Button Content="&#9664;" VerticalAlignment="Bottom" Click="OnRotateLeft" ToolTipService.ToolTip="3D-Ansicht nach links drehen" />
+                <Button Content="&#9654;" VerticalAlignment="Bottom" Click="OnRotateRight" ToolTipService.ToolTip="3D-Ansicht nach rechts drehen" />
+                <Button Content="&#9650;" VerticalAlignment="Bottom" Click="OnTiltUp" ToolTipService.ToolTip="3D-Ansicht steiler" />
+                <Button Content="&#9660;" VerticalAlignment="Bottom" Click="OnTiltDown" ToolTipService.ToolTip="3D-Ansicht flacher" />
             </StackPanel>
 
             <TextBox x:Name="LatexBox" Grid.Row="5" AcceptsReturn="True" TextWrapping="Wrap" Height="96"

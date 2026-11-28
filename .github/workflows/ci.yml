@@ -16,7 +16,7 @@ jobs:
       - run: pip install pytest pillow && pip install -e .
       - run: pytest -q
       - name: JavaScript-Tests (Funktionsgraphen)
-        run: node --test tests/js/plot.test.js
+        run: node --test tests/js/plot.test.js tests/js/shapes.test.js
 
   windows-app:
     runs-on: windows-latest

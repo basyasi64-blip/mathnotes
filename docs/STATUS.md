@@ -54,3 +54,14 @@ aufeinanderfolgende Text-Bloecke einer Zeile werden zu einer Textzeile verbunden
 | Freihand-Skizzen zu TikZ/Vektorgrafik erkennen (Geometrie, Schaltungen, Skizzen) | Noch nicht implementiert |
 | Export (PDF/LaTeX) kennt Text, Graph, Ausrichtung, Format | Noch nicht implementiert |
 Bekannte Grenzen des Graph-Parsers: nur Funktionen y=f(x) mit Variable x (keine impliziten Kurven, keine Parameter wie a, b); Ableitungen, Summen, Integrale werden nicht ausgewertet.
+
+## v0.10: Funktionen mehrerer Variablen, Vektorfunktionen, Freihand-Figuren
+| Funktion | Status |
+|---|---|
+| Flaeche z=f(x,y) (3D, Farbverlauf, Schattierung, drehbar per Knopf), Parameterkurven r(t) in 2D/3D, Vektorfelder F(x,y) und F(x,y,z); Eingabe als y=..., (a,b), <a,b> oder pmatrix/array-Matrix, auch von Hand geschrieben (TexTeller liefert pmatrix) | JS-Tests (13) + Bildkontrolle aller Arten; Anbindung an die App ungetestet |
+| TikZ/pgfplots dafuer (surf, addplot3, quiver); Blickwinkel entspricht der App | **21 Beispiele kompilieren mit echtem pdflatex+pgfplots** (CI-Test) |
+| Freihand-Figuren: Linie (rastet waagerecht/senkrecht ein), Kreis, Ellipse, Rechteck (auch gedreht), Dreieck/Viereck/Vieleck, sonst geglaettete Freihandlinie; saubere Vektorgrafik + TikZ | Algorithmus: 10 Tests + Trefferquote 83-100 % auf **kuenstlich verwackelten** Strichen; **echte Handschrift ungetestet**; TikZ kompiliert (CI-Test) |
+| Blocktyp Figur, Schreibmodus Figur, Drehknoepfe, TikZ-Knopf fuer Graph/Figur in der App | Implementiert, ungetestet (CI kompiliert und testet nur den Kern) |
+Bekannte Grenzen: jeder Strich wird einzeln erkannt (Kreis aus zwei Halbbogen bleibt Freihand); Pfeile sind Linien; Vielecke ab 5 Ecken nur bei sauberen Kanten;
+Matrizen im Graph-Parser nur als Vektor (2 oder 3 Komponenten); 3D-Zeichnung ohne Verdeckung durch Beschriftung perfekt (Beschriftung kann auf der Flaeche liegen).
+Noch nicht: Bilder importieren/zeigen, 3D-Koerper (Wuerfel, Kugel, Zylinder, ...) einfuegen (geplant v0.11, braucht Seiten-Objekte mit Position/Groesse).

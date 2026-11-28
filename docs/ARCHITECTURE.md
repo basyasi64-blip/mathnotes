@@ -82,3 +82,12 @@ freiwillig zuschaltbarer Online-Dienst mit ausdruecklicher Zustimmung (widerspri
 - `Assets/preview/plot.js`: ein Parser (LaTeX -> AST) fuer Auswertung, SVG-Zeichnung und pgfplots-Ausgabe, damit Anzeige und TikZ dasselbe meinen.
   Polstellen/Sprung: Linie wird unterbrochen; TikZ nutzt `unbounded coords=jump`, `restrict y to domain`, `trig format plots=rad`.
 - Tests: `tests/js/plot.test.js` (Node), `tests/test_tikz.py` kompiliert erzeugten TikZ-Code mit pdflatex (wird ohne Node/pgfplots uebersprungen).
+
+## v0.10: Mehrere Variablen, Vektorfunktionen, Figuren
+- `plot.js`: Parser erweitert um Variablen x,y,z,t und Vektorschreibweisen; `analyze()` ordnet jede Eingabe einer Art zu
+  (graph2d, surface, curve2d, curve3d, field2d, field3d). Dieselbe AST dient Auswertung, SVG und pgfplots-Ausgabe.
+- 3D: orthogonale Projektion, Blickrichtung Az/El (Grad, Standard 30/25); Flaechen per Painter-Algorithmus (hinten nach vorn) mit Hoehenfarbe
+  und Schattierung; pgfplots-Winkel: `view={-Az}{El}` (aus Testbild abgeleitet). Kurven in 3D brauchen `samples y=0`, sonst rechnet pgfplots ein 2D-Gitter.
+- `shapes.js`: Strichfolge -> Grundform (Linie, Kreis, Ellipse, Rechteck, Polygon, Pfad). Ueberstand am Strichende wird abgeschnitten,
+  Ellipse per PCA, Ecken per Douglas-Peucker; Ergebnis JSON `{v:1, prims:[...]}` in `formulas.recognized_latex` (Typ `figure`, eigene Familie).
+- Die Erkennung laeuft in der WebView (JavaScript) und braucht keine Einrichtung; C# ruft `figureRecognizeResult(...)` auf.

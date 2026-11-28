@@ -129,7 +129,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private string DefaultKind => ModeBox.SelectedIndex switch { 1 => "text", 2 => "graph", _ => "formula" };
+    private static string KindFromIndex(int i) => i switch { 1 => "text", 2 => "graph", 3 => "figure", _ => "formula" };
+    private static int IndexFromKind(string k) => k switch { "text" => 1, "graph" => 2, "figure" => 3, _ => 0 };
+    private string DefaultKind => KindFromIndex(ModeBox.SelectedIndex);
 
     private Task PushLectureAsync() =>
         _presentation is null
@@ -197,12 +199,12 @@ public sealed partial class MainWindow : Window
     {
         _updatingUi = true;
         var idx = _formulas.FindIndex(x => x.Id == f.Id);
-        SelectedLabel.Text = $"Block {idx + 1} ({(f.Kind == "text" ? "Text" : f.Kind == "graph" ? "Graph" : "Formel")})" +
+        SelectedLabel.Text = $"Block {idx + 1} ({(f.Kind == "text" ? "Text" : f.Kind == "graph" ? "Graph" : f.Kind == "figure" ? "Figur" : "Formel")})" +
             (f.EditedLatex is not null ? " (von dir korrigiert)"
              : f.RecognizedLatex is not null ? " (erkannt, ungeprueft)" : "");
         KindBox.IsEnabled = true;
         AlignBox.IsEnabled = true;
-        KindBox.SelectedIndex = f.Kind switch { "text" => 1, "graph" => 2, _ => 0 };
+        KindBox.SelectedIndex = IndexFromKind(f.Kind);
         var pr = f.Props;
         var isText = f.Kind == "text";
         SizeBox.IsEnabled = true;
@@ -217,10 +219,14 @@ public sealed partial class MainWindow : Window
         YMinBox.Text = pr.YMin?.ToString(CultureInfo.InvariantCulture) ?? "";
         YMaxBox.Text = pr.YMax?.ToString(CultureInfo.InvariantCulture) ?? "";
         AlignBox.SelectedIndex = f.Align switch { "left" => 1, "center" => 2, "right" => 3, _ => 0 };
-        LatexBox.PlaceholderText = f.Kind == "text" ? "Text des Blocks" : f.Kind == "graph" ? "Funktion, z. B. f(x)=x^2 oder \\sin x (mehrere mit Komma)" : "LaTeX der gewaehlten Formel";
+        LatexBox.PlaceholderText = f.Kind == "text" ? "Text des Blocks" : f.Kind == "figure" ? "Figur wird aus den Strichen erkannt" : f.Kind == "graph" ? "Funktion, z. B. f(x)=x^2 oder \\sin x (mehrere mit Komma)" : "LaTeX der gewaehlten Formel";
         LatexBox.IsEnabled = true;
         SaveButton.IsEnabled = true;
-        LatexBox.Text = f.CurrentLatex ?? "";
+        var isFigure = f.Kind == "figure";
+        TikzButton.Visibility = f.Kind == "graph" || isFigure ? Visibility.Visible : Visibility.Collapsed;
+        LatexBox.IsReadOnly = isFigure;
+        SaveButton.IsEnabled = !isFigure;
+        LatexBox.Text = isFigure ? FigureSummary(f.CurrentLatex) : f.CurrentLatex ?? "";
         CandidateBox.Items.Clear();
         var cands = new[] { f.RecognizedLatex }.Concat(f.Alternatives)
             .Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().ToList();
@@ -243,6 +249,8 @@ public sealed partial class MainWindow : Window
         ItalicToggle.IsEnabled = false;
         UnderlineToggle.IsEnabled = false;
         GraphPanel.Visibility = Visibility.Collapsed;
+        TikzButton.Visibility = Visibility.Collapsed;
+        LatexBox.IsReadOnly = false;
         LatexBox.Text = "";
         LatexBox.IsEnabled = false;
         SaveButton.IsEnabled = false;
@@ -255,7 +263,7 @@ public sealed partial class MainWindow : Window
     {
         if (_updatingUi || _selectedId is null) return;
         var f = _formulas.FirstOrDefault(x => x.Id == _selectedId);
-        if (f is null) return;
+        if (f is null || f.Kind == "figure") return;   // Figuren haben keinen Text zum Bearbeiten
         _draftActive = LatexBox.Text != (f.CurrentLatex ?? "");   // nur echte Aenderungen sind ein Entwurf
         await RefreshPreviewAsync();
     }
@@ -269,7 +277,7 @@ public sealed partial class MainWindow : Window
     private void OnKindChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingUi || _selectedId is not long id) return;
-        var kind = KindBox.SelectedIndex switch { 1 => "text", 2 => "graph", _ => "formula" };
+        var kind = KindFromIndex(KindBox.SelectedIndex);
         var cur = _formulas.FirstOrDefault(x => x.Id == id);
         if (cur is null || cur.Kind == kind) return;
         _store.SetKind(id, kind);   // Inhalt wird geleert, der Verlauf bleibt erhalten
@@ -316,6 +324,64 @@ public sealed partial class MainWindow : Window
         _lectureScale = Math.Clamp(_lectureScale - 0.1, 0.5, 2.5);
         await PushLectureAsync();
     }
+
+    private async Task<RecognitionOutcome> RecognizeFigureAsync(IReadOnlyList<StrokeData> strokes)
+    {
+        RecognitionOutcome Fail(string msg) => new("geometrie", "1", Array.Empty<RecognitionCandidate>(), msg);
+        if (!_previewReady) return Fail("Vorschau noch nicht bereit");
+        try
+        {
+            var arr = new JsonArray();
+            foreach (var st in strokes)
+            {
+                var pts = new JsonArray();
+                foreach (var p in st.Points) pts.Add(new JsonArray(p.X, p.Y));
+                arr.Add(new JsonObject { ["p"] = pts });
+            }
+            var raw = await Preview.CoreWebView2.ExecuteScriptAsync("JSON.stringify(figureRecognizeResult(" + arr.ToJsonString() + "))");
+            var res = JsonNode.Parse(JsonSerializer.Deserialize<string>(raw)!)!.AsObject();
+            if (res["ok"]!.GetValue<bool>())
+                return new RecognitionOutcome("geometrie", "1",
+                    new[] { new RecognitionCandidate(res["content"]!.GetValue<string>(), null) }, null);
+            return Fail(res["error"]?.GetValue<string>() ?? "keine Figur erkannt");
+        }
+        catch (Exception ex)
+        {
+            return Fail($"{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Kurzbeschreibung fuer das Textfeld, z. B. "3 Formen: Kreis, Rechteck, Linie".</summary>
+    private static string FigureSummary(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) return "";
+        try
+        {
+            var prims = JsonNode.Parse(content)!["prims"]!.AsArray();
+            var names = prims.Select(p => p!["t"]!.GetValue<string>() switch
+            {
+                "line" => "Linie",
+                "circle" => "Kreis",
+                "ellipse" => "Ellipse",
+                "rect" => "Rechteck",
+                "poly" => p["pts"]!.AsArray().Count switch { 3 => "Dreieck", 4 => "Viereck", _ => "Vieleck" },
+                _ => "Freihandlinie",
+            });
+            return $"{prims.Count} Form(en): {string.Join(", ", names)}";
+        }
+        catch
+        {
+            return "(Figur)";
+        }
+    }
+
+    private async void OnRotateLeft(object sender, RoutedEventArgs e) => await UpdatePropsAsync(p => p with { Az = (p.Az ?? 30) - 15 });
+
+    private async void OnRotateRight(object sender, RoutedEventArgs e) => await UpdatePropsAsync(p => p with { Az = (p.Az ?? 30) + 15 });
+
+    private async void OnTiltUp(object sender, RoutedEventArgs e) => await UpdatePropsAsync(p => p with { El = Math.Min((p.El ?? 25) + 10, 85) });
+
+    private async void OnTiltDown(object sender, RoutedEventArgs e) => await UpdatePropsAsync(p => p with { El = Math.Max((p.El ?? 25) - 10, 5) });
 
     private static int NearestScaleIndex(double scale)
     {
@@ -376,11 +442,13 @@ public sealed partial class MainWindow : Window
     {
         if (_selectedId is not long id || !_previewReady) return;
         var f = _formulas.FirstOrDefault(x => x.Id == id);
-        if (f is null || f.Kind != "graph") return;
+        if (f is null || (f.Kind != "graph" && f.Kind != "figure")) return;
         try
         {
-            var latex = _draftActive ? LatexBox.Text : f.CurrentLatex ?? "";
-            var js = $"JSON.stringify(graphTikzResult({JsonSerializer.Serialize(latex)}, {f.Props.ToNode().ToJsonString()}))";
+            var latex = _draftActive && f.Kind == "graph" ? LatexBox.Text : f.CurrentLatex ?? "";
+            var js = f.Kind == "figure"
+                ? $"JSON.stringify(figureTikzResult({JsonSerializer.Serialize(latex)}))"
+                : $"JSON.stringify(graphTikzResult({JsonSerializer.Serialize(latex)}, {f.Props.ToNode().ToJsonString()}))";
             var raw = await Preview.CoreWebView2.ExecuteScriptAsync(js);   // liefert einen JSON-String
             var res = JsonNode.Parse(JsonSerializer.Deserialize<string>(raw)!)!.AsObject();
             if (res["ok"]!.GetValue<bool>())
@@ -388,7 +456,7 @@ public sealed partial class MainWindow : Window
                 var package = new DataPackage();
                 package.SetText(res["text"]!.GetValue<string>());
                 Clipboard.SetContent(package);
-                StatusText.Text = "TikZ-Code kopiert. In LaTeX einfuegen; benoetigt \\usepackage{pgfplots} und \\pgfplotsset{compat=1.18}.";
+                StatusText.Text = "TikZ-Code kopiert. In LaTeX einfuegen; benoetigt \\usepackage{pgfplots} (Graph) bzw. \\usepackage{tikz} (Figur).";
             }
             else
             {
@@ -515,6 +583,12 @@ public sealed partial class MainWindow : Window
                 _states[f.Id] = "Text wird erkannt ...";
                 await RefreshPreviewAsync();
                 outcome = await InkTextRecognizer.RecognizeAsync(strokes);   // Windows, lokal, ohne Einrichtung
+            }
+            else if (f.Kind == "figure")
+            {
+                _states[f.Id] = "Figur wird erkannt ...";
+                await RefreshPreviewAsync();
+                outcome = await RecognizeFigureAsync(strokes);   // reine Geometrie in der Vorschau-Seite, ohne Einrichtung
             }
             else if (!_service.IsInstalled)
             {

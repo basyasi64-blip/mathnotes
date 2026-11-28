@@ -167,4 +167,48 @@ public class LectureTests
         Assert.Null(s.GetFormula(f.Id)!.EditedLatex);              // LaTeX ist als Text sinnlos -> leeren
         Assert.Equal("graph", s.SyncFormulas(page, G(new long[] { 5 }), "graph")[0].Kind);
     }
+
+    [Fact]
+    public void Props_Blickrichtung_Roundtrip()
+    {
+        var p = new BlockProps(Az: 45, El: 60);
+        Assert.Equal(p, BlockProps.Parse(p.ToJson()));
+        Assert.Equal(45.0, p.ToNode()["az"]!.GetValue<double>());
+        Assert.Equal(60.0, p.ToNode()["el"]!.GetValue<double>());
+        Assert.Null(new BlockProps().ToNode()["az"]);                      // nicht gesetzt = automatisch
+    }
+
+    [Fact]
+    public void Figur_ist_eine_eigene_Familie_Graph_und_Formel_teilen_LaTeX()
+    {
+        using var s = new NotebookStore(TempDb());
+        var page = s.FirstPage(s.CreateNotebook("x"));
+        var f = s.SyncFormulas(page, G(new long[] { 1 }), "figure")[0];
+        Assert.Equal("figure", f.Kind);
+        const string content = "{\"v\":1,\"prims\":[{\"t\":\"circle\",\"cx\":1,\"cy\":2,\"r\":3}]}";
+        s.SaveRecognitionFor(f.Id, new long[] { 1 }, new RecognitionOutcome("geometrie", "1", new[] { new RecognitionCandidate(content, null) }, null));
+        Assert.Equal(content, s.GetFormula(f.Id)!.CurrentLatex);
+        s.SetKind(f.Id, "figure");                                          // gleicher Typ: nichts passiert
+        Assert.Equal(content, s.GetFormula(f.Id)!.CurrentLatex);
+        s.SetKind(f.Id, "graph");                                           // Figur -> LaTeX: Inhalt waere sinnlos, wird geleert
+        Assert.Null(s.GetFormula(f.Id)!.CurrentLatex);
+        s.EditFormula(f.Id, "z=x^2+y^2");
+        s.SetKind(f.Id, "formula");                                         // Graph -> Formel behaelt LaTeX
+        Assert.Equal("z=x^2+y^2", s.GetFormula(f.Id)!.EditedLatex);
+    }
+
+    [Fact]
+    public void Figur_kommt_mit_Inhalt_in_der_Vorlesung_an()
+    {
+        using var s = new NotebookStore(TempDb());
+        var page = s.FirstPage(s.CreateNotebook("x"));
+        var f = s.SyncFormulas(page, G(new long[] { 1 }), "figure")[0];
+        const string content = "{\"v\":1,\"prims\":[{\"t\":\"circle\",\"cx\":1,\"cy\":2,\"r\":3}]}";
+        s.SaveRecognitionFor(f.Id, new long[] { 1 }, new RecognitionOutcome("geometrie", "1", new[] { new RecognitionCandidate(content, null) }, null));
+        var groups = new List<StrokeGroup> { new(new long[] { 1 }, Box(10, 100), 0) };
+        var block = JsonNode.Parse(LectureBuilder.Build(groups, s.Formulas(page), 900, 1))!["rows"]![0]!["blocks"]![0]!;
+        Assert.Equal("figure", block["kind"]!.GetValue<string>());
+        Assert.Equal(content, block["content"]!.GetValue<string>());
+        Assert.False(block["pending"]!.GetValue<bool>());
+    }
 }

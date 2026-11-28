@@ -275,11 +275,12 @@ CREATE TRIGGER IF NOT EXISTS strokes_no_delete BEFORE DELETE ON strokes
     /// </summary>
     public void SetKind(long formulaId, string kind)
     {
-        if (kind is not ("formula" or "text" or "graph")) throw new ArgumentException("Typ muss formula, text oder graph sein");
+        if (kind is not ("formula" or "text" or "graph" or "figure")) throw new ArgumentException("Typ muss formula, text, graph oder figure sein");
         var cur = GetFormula(formulaId) ?? throw new KeyNotFoundException($"Formel {formulaId}");
         if (cur.Kind == kind) return;
         using var tx = _db.BeginTransaction();
-        if ((cur.Kind == "text") == (kind == "text"))
+        static string Family(string k) => k == "text" ? "text" : k == "figure" ? "figure" : "latex";
+        if (Family(cur.Kind) == Family(kind))
         {
             // Formel <-> Graph: beides ist LaTeX, Inhalt und Erkennung bleiben erhalten
             Exec("UPDATE formulas SET kind=$k WHERE id=$f", ("$k", kind), ("$f", formulaId));
