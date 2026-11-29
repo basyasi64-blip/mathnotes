@@ -84,3 +84,19 @@ def test_figuren_tikz_kompiliert_und_zeichnet_alle_formen(tmp_path):
     r = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "f.tex"],
                        cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and (tmp_path / "f.pdf").exists(), r.stdout[-1500:]
+
+
+SOLIDS = ROOT / "windows" / "MathNotes.App" / "Assets" / "preview" / "solids.js"
+
+
+@pytest.mark.parametrize("typ", ["cube", "cuboid", "pyramid", "prism", "cylinder", "cone", "sphere"])
+@pytest.mark.parametrize("az,el", [(30, 25), (120, 50), (-60, 10)])
+def test_koerper_tikz_kompiliert(typ, az, el, tmp_path):
+    js = (f"const S=require({json.dumps(str(SOLIDS))});"
+          f"process.stdout.write(S.solidTikz({json.dumps({'type': typ, 'az': az, 'el': el})}));")
+    tikz = subprocess.run([NODE, "-e", js], capture_output=True, text=True, check=True).stdout
+    (tmp_path / "k.tex").write_text(
+        "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n" + tikz + "\n\\end{document}\n", encoding="utf-8")
+    r = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "k.tex"],
+                       cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and (tmp_path / "k.pdf").exists(), r.stdout[-1200:]

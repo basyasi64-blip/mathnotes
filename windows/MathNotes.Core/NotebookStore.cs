@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS strokes(
 CREATE TABLE IF NOT EXISTS stroke_erasures(
   stroke_id INTEGER PRIMARY KEY REFERENCES strokes(id),
   group_id INTEGER NOT NULL, erased_utc TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS objects(
+  id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id),
+  kind TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+  align TEXT, data TEXT NOT NULL DEFAULT '{}', deleted INTEGER NOT NULL DEFAULT 0,
+  created_utc TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS formulas(
   id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id),
   stroke_ids TEXT NOT NULL, recognized_latex TEXT, edited_latex TEXT,
@@ -300,6 +305,75 @@ CREATE TRIGGER IF NOT EXISTS strokes_no_delete BEFORE DELETE ON strokes
         if (Scalar<long?>("SELECT id FROM formulas WHERE id=$f", ("$f", formulaId)) is null)
             throw new KeyNotFoundException($"Formel {formulaId}");
         Exec("UPDATE formulas SET props=$p WHERE id=$f", ("$p", props.ToJson()), ("$f", formulaId));
+    }
+
+    // ------------------------------------------------------------ Seiten-Objekte (Bilder, Koerper)
+    private const string ObjectColumns = "SELECT id, kind, x, y, w, h, align, data FROM objects";
+
+    private static PageObject ReadObject(SqliteDataReader r) => new(
+        r.GetInt64(0), r.GetString(1), r.GetDouble(2), r.GetDouble(3), r.GetDouble(4), r.GetDouble(5),
+        r.IsDBNull(6) ? null : r.GetString(6), r.GetString(7));
+
+    public long AddObject(long pageId, string kind, double x, double y, double w, double h, string dataJson)
+    {
+        if (kind is not ("image" or "solid")) throw new ArgumentException("Objekttyp muss image oder solid sein");
+        Exec("INSERT INTO objects(page_id,kind,x,y,w,h,data) VALUES($p,$k,$x,$y,$w,$h,$d)",
+             ("$p", pageId), ("$k", kind), ("$x", x), ("$y", y), ("$w", Math.Max(w, 10)), ("$h", Math.Max(h, 10)), ("$d", dataJson));
+        return Scalar<long>("SELECT last_insert_rowid()");
+    }
+
+    /// <summary>Alle nicht geloeschten Objekte einer Seite.</summary>
+    public List<PageObject> Objects(long pageId)
+    {
+        var res = new List<PageObject>();
+        using var c = _db.CreateCommand();
+        c.CommandText = ObjectColumns + " WHERE page_id=$p AND deleted=0 ORDER BY id";
+        c.Parameters.AddWithValue("$p", pageId);
+        using var r = c.ExecuteReader();
+        while (r.Read()) res.Add(ReadObject(r));
+        return res;
+    }
+
+    public PageObject? GetObject(long id)
+    {
+        using var c = _db.CreateCommand();
+        c.CommandText = ObjectColumns + " WHERE id=$i";
+        c.Parameters.AddWithValue("$i", id);
+        using var r = c.ExecuteReader();
+        return r.Read() ? ReadObject(r) : null;
+    }
+
+    private void RequireObject(long id)
+    {
+        if (Scalar<long?>("SELECT id FROM objects WHERE id=$i", ("$i", id)) is null)
+            throw new KeyNotFoundException($"Objekt {id}");
+    }
+
+    public void SetObjectBox(long id, double x, double y, double w, double h)
+    {
+        RequireObject(id);
+        Exec("UPDATE objects SET x=$x, y=$y, w=$w, h=$h WHERE id=$i",
+             ("$x", x), ("$y", y), ("$w", Math.Max(w, 10)), ("$h", Math.Max(h, 10)), ("$i", id));
+    }
+
+    public void SetObjectAlign(long id, string? align)
+    {
+        if (align is not (null or "left" or "center" or "right")) throw new ArgumentException("Ausrichtung ungueltig");
+        RequireObject(id);
+        Exec("UPDATE objects SET align=$a WHERE id=$i", ("$a", align), ("$i", id));
+    }
+
+    public void SetObjectData(long id, string dataJson)
+    {
+        RequireObject(id);
+        Exec("UPDATE objects SET data=$d WHERE id=$i", ("$d", dataJson), ("$i", id));
+    }
+
+    /// <summary>Loeschen blendet nur aus (Originaldatei und Eintrag bleiben); wiederherstellbar.</summary>
+    public void SetObjectDeleted(long id, bool deleted)
+    {
+        RequireObject(id);
+        Exec("UPDATE objects SET deleted=$d WHERE id=$i", ("$d", deleted ? 1 : 0), ("$i", id));
     }
 
     /// <summary>align: null = automatisch (aus der Schreibposition), sonst left/center/right.</summary>

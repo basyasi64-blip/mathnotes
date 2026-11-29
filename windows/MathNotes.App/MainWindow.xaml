@@ -26,6 +26,25 @@
             <Button Content="Alles l&#246;schen" Click="OnClearAll" />
             <Button Content="&#8593;" Click="OnScrollUp" ToolTipService.ToolTip="Seite zur&#252;ckbl&#228;ttern (auch Mausrad)" />
             <Button Content="&#8595;" Click="OnScrollDown" ToolTipService.ToolTip="Seite weiterbl&#228;ttern (auch Mausrad)" />
+            <Button Content="Einf&#252;gen">
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Text="Bild aus Datei..." Click="OnInsertImageFile" />
+                        <MenuFlyoutItem Text="Bild aus Zwischenablage" Click="OnInsertImageClipboard" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutSubItem Text="K&#246;rper">
+                            <MenuFlyoutItem Text="W&#252;rfel" Tag="cube" Click="OnInsertSolid" />
+                            <MenuFlyoutItem Text="Quader" Tag="cuboid" Click="OnInsertSolid" />
+                            <MenuFlyoutItem Text="Pyramide" Tag="pyramid" Click="OnInsertSolid" />
+                            <MenuFlyoutItem Text="Prisma" Tag="prism" Click="OnInsertSolid" />
+                            <MenuFlyoutItem Text="Zylinder" Tag="cylinder" Click="OnInsertSolid" />
+                            <MenuFlyoutItem Text="Kegel" Tag="cone" Click="OnInsertSolid" />
+                            <MenuFlyoutItem Text="Kugel" Tag="sphere" Click="OnInsertSolid" />
+                        </MenuFlyoutSubItem>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+            <ToggleButton x:Name="ObjectToggle" Content="Objekte verschieben" Click="OnObjectToggle" />
         </StackPanel>
 
         <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
@@ -45,9 +64,11 @@
 
         <Border Grid.Row="1" Grid.Column="0" BorderBrush="Gray" BorderThickness="1">
             <Grid x:Name="Viewport" Background="White" SizeChanged="OnViewportSizeChanged"
+                  AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop"
                   PointerPressed="OnPointerPressed" PointerMoved="OnPointerMoved"
                   PointerReleased="OnPointerReleased" PointerCanceled="OnPointerReleased"
                   PointerWheelChanged="OnWheel">
+                <Canvas x:Name="ObjectSurface" IsHitTestVisible="False" />
                 <Canvas x:Name="InkSurface" IsHitTestVisible="False" />
                 <Canvas x:Name="OverlaySurface" IsHitTestVisible="False" />
             </Grid>
@@ -56,6 +77,7 @@
         <Grid Grid.Row="1" Grid.Column="1" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -124,6 +146,28 @@
                       HorizontalAlignment="Stretch" SelectionChanged="OnCandidateChanged" />
             <Button x:Name="SaveButton" Grid.Row="7" Content="Korrektur speichern" Click="OnSaveFormula"
                     IsEnabled="False" />
+
+            <StackPanel x:Name="ObjectPanel" Grid.Row="8" Spacing="6" Visibility="Collapsed">
+                <TextBlock x:Name="ObjectLabel" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ComboBox x:Name="ObjAlignBox" Width="210" SelectionChanged="OnObjAlignChanged">
+                        <ComboBoxItem Content="Ausrichtung: automatisch" />
+                        <ComboBoxItem Content="Ausrichtung: links" />
+                        <ComboBoxItem Content="Ausrichtung: Mitte" />
+                        <ComboBoxItem Content="Ausrichtung: rechts" />
+                    </ComboBox>
+                    <Button Content="&#8722;" Click="OnObjSmaller" ToolTipService.ToolTip="kleiner" />
+                    <Button Content="+" Click="OnObjBigger" ToolTipService.ToolTip="gr&#246;&#223;er" />
+                    <Button Content="Entfernen" Click="OnObjDelete" />
+                </StackPanel>
+                <StackPanel x:Name="ObjSolidPanel" Orientation="Horizontal" Spacing="6" Visibility="Collapsed">
+                    <Button Content="&#9664;" Click="OnObjRotateLeft" ToolTipService.ToolTip="nach links drehen" />
+                    <Button Content="&#9654;" Click="OnObjRotateRight" ToolTipService.ToolTip="nach rechts drehen" />
+                    <Button Content="&#9650;" Click="OnObjTiltUp" ToolTipService.ToolTip="steiler" />
+                    <Button Content="&#9660;" Click="OnObjTiltDown" ToolTipService.ToolTip="flacher" />
+                    <Button Content="TikZ kopieren" Click="OnObjTikz" />
+                </StackPanel>
+            </StackPanel>
         </Grid>
 
         <TextBlock x:Name="StatusText" Grid.Row="2" Grid.ColumnSpan="2" Opacity="0.7" TextWrapping="Wrap" />

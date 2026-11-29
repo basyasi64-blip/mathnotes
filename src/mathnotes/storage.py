@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS strokes(
 CREATE TABLE IF NOT EXISTS stroke_erasures(
   stroke_id INTEGER PRIMARY KEY REFERENCES strokes(id),
   group_id INTEGER NOT NULL, erased_utc TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS objects(
+  id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id),
+  kind TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+  align TEXT, data TEXT NOT NULL DEFAULT '{}', deleted INTEGER NOT NULL DEFAULT 0,
+  created_utc TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS formulas(
   id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id),
   stroke_ids TEXT NOT NULL, recognized_latex TEXT, edited_latex TEXT,

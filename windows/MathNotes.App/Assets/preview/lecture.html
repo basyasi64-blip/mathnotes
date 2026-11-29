@@ -4,6 +4,7 @@
 <script src="katex/katex.min.js"></script>
 <script src="plot.js"></script>
 <script src="shapes.js"></script>
+<script src="solids.js"></script>
 <style>
   html, body { margin: 0; height: 100%; background: #fff; color: #111; font-family: "Segoe UI", sans-serif; }
   #page { box-sizing: border-box; min-height: 100%; padding: 3vh 4vw; font-size: 3.2vw; }
@@ -21,6 +22,8 @@
   .block.pending { opacity: .25; }
   .block.graph { width: 14em; max-width: 100%; }
   .block.graph svg { width: 100%; height: auto; display: block; }
+  .block.image img { display: block; width: 100%; height: auto; }
+  .block.solid svg { width: 100%; height: auto; display: block; }
   .block.figure { width: 12em; max-width: 100%; }
   .block.figure svg { width: 100%; height: auto; display: block; }
   .katex-display { margin: 0; }
@@ -33,7 +36,14 @@ function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
 function makeBlock(b){
   var p = b.props || {}, sc = p.scale || 1;
   var d = document.createElement('div');
-  d.className = 'block ' + (b.kind === 'text' ? 'text' : b.kind === 'graph' ? 'graph' : b.kind === 'figure' ? 'figure' : 'formula') + (b.pending ? ' pending' : '');
+  d.className = 'block ' + (b.kind === 'text' ? 'text' : b.kind === 'graph' ? 'graph' : b.kind === 'figure' ? 'figure' : b.kind === 'image' ? 'image' : b.kind === 'solid' ? 'solid' : 'formula') + (b.pending ? ' pending' : '');
+  if (b.kind === 'image') {                       // Breite wie auf der Schreibflaeche (Anteil der Seitenbreite)
+    d.style.width = (b.wfrac * 92) + 'vw';
+    var img = document.createElement('img'); img.src = b.src; img.alt = '';
+    img.onerror = function () { d.textContent = '(Bild nicht gefunden)'; d.style.opacity = '.4'; };
+    d.appendChild(img); return d;
+  }
+  if (b.kind === 'solid') { d.style.width = (b.wfrac * 92) + 'vw'; renderSolid(d, b.data); return d; }
   if (b.pending) { d.textContent = '\u2026'; return d; }
   if (b.kind === 'text') {
     d.textContent = b.content;

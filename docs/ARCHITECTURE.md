@@ -91,3 +91,13 @@ freiwillig zuschaltbarer Online-Dienst mit ausdruecklicher Zustimmung (widerspri
 - `shapes.js`: Strichfolge -> Grundform (Linie, Kreis, Ellipse, Rechteck, Polygon, Pfad). Ueberstand am Strichende wird abgeschnitten,
   Ellipse per PCA, Ecken per Douglas-Peucker; Ergebnis JSON `{v:1, prims:[...]}` in `formulas.recognized_latex` (Typ `figure`, eigene Familie).
 - Die Erkennung laeuft in der WebView (JavaScript) und braucht keine Einrichtung; C# ruft `figureRecognizeResult(...)` auf.
+
+## v0.11: Seiten-Objekte
+- Tabelle `objects` (kind image|solid, x,y,w,h in Seitenkoordinaten, align, data JSON, deleted). Loeschen setzt nur `deleted=1`.
+- `MediaLibrary`: kopiert Originaldateien unveraendert nach `%LOCALAPPDATA%\\MathNotes\\media` (GUID-Name, Endung klein); Formatlisten fuer Browser-Formate
+  und Umwandlungsformate. Nicht browser-faehige Formate bekommen eine PNG-Anzeigekopie (`ImageImporter`, Windows.Graphics.Imaging).
+- Zeichenflaeche: `ObjectSurface` (unter den Strichen, gleiche Scroll-Transformation). Bilder als `Image`; Koerper werden in der Vorschau-Seite per
+  `solidSvgResult` als SVG erzeugt, als Datei abgelegt und als `SvgImageSource` angezeigt.
+- Praesentation: Virtueller Host `https://mathnotes.media/` zeigt auf die Medienablage (Vorschau und Praesentationsfenster). `LectureBuilder` ordnet Objekte
+  zusammen mit den Strichgruppen per `ReadingOrder` in Zeilen ein; Breite = Anteil an der Seitenbreite (`wfrac`).
+- Objektmodus: Schalter 'Objekte verschieben' (Schreiben aus). Griff unten rechts aendert die Groesse bei festem Seitenverhaeltnis.

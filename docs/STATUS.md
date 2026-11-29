@@ -65,3 +65,12 @@ Bekannte Grenzen des Graph-Parsers: nur Funktionen y=f(x) mit Variable x (keine 
 Bekannte Grenzen: jeder Strich wird einzeln erkannt (Kreis aus zwei Halbbogen bleibt Freihand); Pfeile sind Linien; Vielecke ab 5 Ecken nur bei sauberen Kanten;
 Matrizen im Graph-Parser nur als Vektor (2 oder 3 Komponenten); 3D-Zeichnung ohne Verdeckung durch Beschriftung perfekt (Beschriftung kann auf der Flaeche liegen).
 Noch nicht: Bilder importieren/zeigen, 3D-Koerper (Wuerfel, Kugel, Zylinder, ...) einfuegen (geplant v0.11, braucht Seiten-Objekte mit Position/Groesse).
+
+## v0.11: Bilder und Koerper auf der Seite, in der Praesentation
+| Funktion | Status |
+|---|---|
+| Koerper einfuegen: Wuerfel, Quader, Pyramide, Prisma, Zylinder, Kegel, Kugel (verdeckte Kanten gestrichelt, drehbar/kippbar, SVG + TikZ) | JS-Tests (6) + Bildkontrolle; **42 TikZ-Dateien kompilieren** (21 Kombinationen x2 Ansichten laufen im Test); Einfuegen in der App ungetestet |
+| Bilder importieren: Datei-Dialog (mehrere), Drag&Drop, Zwischenablage (Bild oder kopierte Dateien); PNG, JPG, GIF, BMP, WEBP, SVG, ICO, AVIF direkt; TIFF/HEIC/JXR per Windows-Codec in PNG umgewandelt | Medienablage und Formatlogik getestet (C# in der CI); Dialog, Drop, Zwischenablage, Umwandlung **ungetestet** |
+| Objekte auf der Seite: verschieben, Groesse (Griff, +/-), Ausrichtung, Entfernen (nur ausgeblendet, Datei bleibt), Rueckgaengig | Speicherlogik getestet (C# in der CI); Bedienung ungetestet |
+| Praesentation zeigt Bilder und Koerper in Lesereihenfolge mit Ausrichtung und Breite wie auf der Seite | Datenaufbau (C# in der CI) und Seite (jsdom-Tests mit allen Blockarten) getestet; Anzeige im Fenster ungetestet |
+Grenzen: Bilder werden nicht zugeschnitten oder gedreht; Zeilenzuordnung von Objekten nach Mittelpunkt (ein sehr hohes Bild neben einer Zeile landet oft in eigener Zeile); Originaldateien liegen unveraendert unter %LOCALAPPDATA%\\MathNotes\\media.

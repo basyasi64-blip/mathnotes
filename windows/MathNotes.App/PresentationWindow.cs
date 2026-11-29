@@ -30,6 +30,8 @@ public sealed class PresentationWindow : Window
             var folder = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "preview");
             _web.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "mathnotes.local", folder, CoreWebView2HostResourceAccessKind.Allow);
+            _web.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "mathnotes.media", MathNotes.Core.MediaLibrary.DefaultDir(), CoreWebView2HostResourceAccessKind.Allow);
             _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             _web.CoreWebView2.WebMessageReceived += (_, args) =>
             {

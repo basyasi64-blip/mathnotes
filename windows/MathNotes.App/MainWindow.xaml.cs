@@ -11,10 +11,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Microsoft.Web.WebView2.Core;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Storage;
+using Windows.Storage.Pickers;
 
 namespace MathNotes.App;
 
@@ -59,6 +62,15 @@ public sealed partial class MainWindow : Window
     private double _scrollY;
     private double _contentBottom;
 
+    // Seiten-Objekte (Bilder, Koerper)
+    private readonly MediaLibrary _media = new(MediaLibrary.DefaultDir());
+    private List<PageObject> _objects = new();
+    private readonly Dictionary<long, Image> _objImages = new();
+    private long? _selectedObjectId;
+    private (long Id, bool Resize, Point Start, double X, double Y, double W, double H)? _objDrag;
+    private (double X, double Y, double W, double H)? _dragBox;
+    private int _solidRev;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -90,9 +102,11 @@ public sealed partial class MainWindow : Window
             _store.Dispose();
         };
 
+        ObjectSurface.RenderTransform = _scroll;
         InkSurface.RenderTransform = _scroll;
         OverlaySurface.RenderTransform = _scroll;
         ReloadCanvas();
+        ReloadObjects();
         LiveToggle.IsOn = true;
         LiveToggle.Toggled += OnLiveToggled;
         _ = InitPreviewAsync();
@@ -111,6 +125,8 @@ public sealed partial class MainWindow : Window
             var folder = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "preview");
             Preview.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "mathnotes.local", folder, CoreWebView2HostResourceAccessKind.Allow);
+            Preview.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "mathnotes.media", _media.Dir, CoreWebView2HostResourceAccessKind.Allow);
             Preview.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             Preview.CoreWebView2.WebMessageReceived += (_, args) =>
             {
@@ -119,6 +135,7 @@ public sealed partial class MainWindow : Window
             Preview.NavigationCompleted += async (_, _) =>
             {
                 _previewReady = true;
+                ReloadObjects();   // Koerper brauchen die Vorschau-Seite zum Zeichnen
                 await RefreshPreviewAsync();
             };
             Preview.Source = new Uri("https://mathnotes.local/preview.html");
@@ -136,7 +153,7 @@ public sealed partial class MainWindow : Window
     private Task PushLectureAsync() =>
         _presentation is null
             ? Task.CompletedTask
-            : _presentation.PushAsync(LectureBuilder.Build(_groups, _formulas, Math.Max(Viewport.ActualWidth, 1), _lectureScale));
+            : _presentation.PushAsync(LectureBuilder.Build(_groups, _formulas, _objects, Math.Max(Viewport.ActualWidth, 1), _lectureScale));
 
     private async Task RefreshPreviewAsync()
     {
@@ -186,6 +203,8 @@ public sealed partial class MainWindow : Window
 
     private void SelectFormula(long id)
     {
+        _selectedObjectId = null;
+        ObjectPanel.Visibility = Visibility.Collapsed;
         var f = _formulas.FirstOrDefault(x => x.Id == id);
         if (f is null) return;
         _selectedId = id;
@@ -548,6 +567,7 @@ public sealed partial class MainWindow : Window
         var visible = _store.Strokes(_page);
         _groups = StrokeGrouping.Group(visible);
         _formulas = _store.SyncFormulas(_page, _groups.Select(g => g.Ids).ToList(), DefaultKind);
+        _objects = _store.Objects(_page);
         if (_selectedId is long sel && !_formulas.Any(f => f.Id == sel)) ClearEditor();
         DrawOverlay();
         await RefreshPreviewAsync();
@@ -658,6 +678,26 @@ public sealed partial class MainWindow : Window
             Canvas.SetTop(label, b.MinY - 22);
             OverlaySurface.Children.Add(label);
         }
+
+        if (_selectedObjectId is long oid && _objects.FirstOrDefault(x => x.Id == oid) is PageObject so)
+        {
+            var box = _dragBox ?? (so.X, so.Y, so.W, so.H);
+            var frame = new Rectangle
+            {
+                Width = box.W,
+                Height = box.H,
+                Stroke = new SolidColorBrush(Colors.OrangeRed),
+                StrokeThickness = 2,
+                StrokeDashArray = new DoubleCollection { 5, 3 },
+            };
+            Canvas.SetLeft(frame, box.X);
+            Canvas.SetTop(frame, box.Y);
+            OverlaySurface.Children.Add(frame);
+            var handle = new Rectangle { Width = 14, Height = 14, Fill = new SolidColorBrush(Colors.OrangeRed) };
+            Canvas.SetLeft(handle, box.X + box.W - 7);
+            Canvas.SetTop(handle, box.Y + box.H - 7);
+            OverlaySurface.Children.Add(handle);
+        }
     }
 
     // ---------------------------------------------------------------- Einrichtung der Erkennung
@@ -735,6 +775,410 @@ public sealed partial class MainWindow : Window
         return new Point(p.X, p.Y + _scrollY);   // Seitenkoordinaten (unabhaengig vom aktuellen Scroll)
     }
 
+    // ---------------------------------------------------------------- Objekte: Bilder und Koerper
+
+    private static string SolidName(string? type) => type switch
+    {
+        "cube" => "Wuerfel",
+        "cuboid" => "Quader",
+        "pyramid" => "Pyramide",
+        "prism" => "Prisma",
+        "cylinder" => "Zylinder",
+        "cone" => "Kegel",
+        "sphere" => "Kugel",
+        _ => "Koerper",
+    };
+
+    private void ReloadObjects()
+    {
+        _objects = _store.Objects(_page);
+        ObjectSurface.Children.Clear();
+        _objImages.Clear();
+        foreach (var o in _objects)
+        {
+            var img = new Image { Width = o.W, Height = o.H, Stretch = Stretch.Uniform, Tag = o.Id };
+            Canvas.SetLeft(img, o.X);
+            Canvas.SetTop(img, o.Y);
+            ObjectSurface.Children.Add(img);
+            _objImages[o.Id] = img;
+            _contentBottom = Math.Max(_contentBottom, o.Y + o.H);
+            if (o.Kind == "image") SetImageSource(img, o);
+            else _ = RenderSolidImageAsync(o, img);
+        }
+    }
+
+    private void SetImageSource(Image img, PageObject o)
+    {
+        var file = o.File;
+        if (file is null) return;
+        var path = _media.PathOf(file);
+        if (!File.Exists(path)) return;   // Datei fehlt: leere Flaeche statt Absturz
+        img.Source = path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+            ? (ImageSource)new SvgImageSource(new Uri(path))
+            : new BitmapImage(new Uri(path));
+    }
+
+    /// <summary>Koerper werden in der Vorschau-Seite (JavaScript) als SVG erzeugt und als Datei fuer die Zeichenflaeche abgelegt.</summary>
+    private async Task RenderSolidImageAsync(PageObject o, Image img)
+    {
+        if (!_previewReady) return;   // wird nach dem Laden der Vorschau erneut versucht
+        try
+        {
+            var raw = await Preview.CoreWebView2.ExecuteScriptAsync(
+                "JSON.stringify(solidSvgResult(" + o.DataNode().ToJsonString() + "))");
+            var res = JsonNode.Parse(JsonSerializer.Deserialize<string>(raw)!)!.AsObject();
+            if (!res["ok"]!.GetValue<bool>())
+            {
+                StatusText.Text = "Koerper-Fehler: " + res["error"];
+                return;
+            }
+            var path = _media.PathOf($"solid_{o.Id}_{++_solidRev}.svg");
+            await File.WriteAllTextAsync(path, res["svg"]!.GetValue<string>());
+            img.Source = new SvgImageSource(new Uri(path));
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Koerper-Fehler: " + ex.Message;
+        }
+    }
+
+    /// <summary>Breite vorgeben, Hoehe aus dem Seitenverhaeltnis der Zeichnung berechnen.</summary>
+    private async Task<(double W, double H)> SolidSizeAsync(string dataJson, double width)
+    {
+        try
+        {
+            var raw = await Preview.CoreWebView2.ExecuteScriptAsync("JSON.stringify(solidSvgResult(" + dataJson + "))");
+            var res = JsonNode.Parse(JsonSerializer.Deserialize<string>(raw)!)!.AsObject();
+            if (res["ok"]!.GetValue<bool>())
+                return (width, width * res["h"]!.GetValue<double>() / res["w"]!.GetValue<double>());
+        }
+        catch
+        {
+            // Standardgroesse
+        }
+        return (width, width);
+    }
+
+    private void AddObject(string kind, double w, double h, string dataJson, Point? at)
+    {
+        var x = at?.X ?? Math.Max(10, (Viewport.ActualWidth - w) / 2);
+        var y = at?.Y ?? _scrollY + Math.Max(10, 0.12 * Viewport.ActualHeight);
+        var id = _store.AddObject(_page, kind, x, y, w, h, dataJson);
+        _undo.Push(('A', id));
+        ReloadObjects();
+        OnObjectsChanged();
+        SelectObject(id);
+        StatusText.Text = "Eingefuegt. Zum Verschieben 'Objekte verschieben' einschalten (Ziehen = verschieben, Quadrat unten rechts = Groesse).";
+    }
+
+    private async void OnInsertSolid(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem item || item.Tag is not string type) return;
+        if (!_previewReady) { StatusText.Text = "Die Vorschau ist noch nicht bereit."; return; }
+        var data = new JsonObject { ["type"] = type, ["az"] = 30, ["el"] = 25 }.ToJsonString();
+        var (w, h) = await SolidSizeAsync(data, 240);
+        AddObject("solid", w, h, data, null);
+    }
+
+    private async Task AddImageAsync(string path, Point? at)
+    {
+        try
+        {
+            var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+            if (!MediaLibrary.IsSupported(ext))
+            {
+                StatusText.Text = $"Dateiformat '{ext}' wird nicht unterstuetzt.";
+                return;
+            }
+            var (stored, original) = _media.Import(path);   // Originaldatei bleibt unveraendert erhalten
+            var display = stored;
+            (int W, int H) size;
+            if (MediaLibrary.IsWebFormat(ext))
+            {
+                size = await ImageImporter.ReadSizeAsync(_media.PathOf(stored));
+            }
+            else
+            {
+                var conv = await ImageImporter.ConvertToPngAsync(_media.PathOf(stored), _media);   // Anzeigekopie (z. B. aus TIFF)
+                display = conv.Name;
+                size = (conv.W, conv.H);
+            }
+            AddImageObject(display, original, size.W, size.H, at);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Bild konnte nicht eingefuegt werden (" + System.IO.Path.GetFileName(path) + "): " + ex.Message;
+        }
+    }
+
+    private void AddImageObject(string file, string name, int pixelW, int pixelH, Point? at)
+    {
+        var w = Math.Min(pixelW, Math.Max(120, 0.45 * Viewport.ActualWidth));
+        var h = w * pixelH / Math.Max(pixelW, 1);
+        var maxH = Math.Max(120, 0.8 * Viewport.ActualHeight);
+        if (h > maxH) { w = w * maxH / h; h = maxH; }
+        AddObject("image", w, h, new JsonObject { ["file"] = file, ["name"] = name }.ToJsonString(), at);
+    }
+
+    private async void OnInsertImageFile(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        foreach (var ext in MediaLibrary.AllFormats) picker.FileTypeFilter.Add(ext);
+        var files = await picker.PickMultipleFilesAsync();
+        var i = 0;
+        foreach (var f in files)
+        {
+            await AddImageAsync(f.Path, i == 0 ? null : new Point(60 + 30 * i, _scrollY + 60 + 30 * i));
+            i++;
+        }
+    }
+
+    private async void OnInsertImageClipboard(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var view = Clipboard.GetContent();
+            if (view.Contains(StandardDataFormats.StorageItems))
+            {
+                var items = await view.GetStorageItemsAsync();
+                var n = 0;
+                foreach (var f in items.OfType<StorageFile>().Where(sf => MediaLibrary.IsSupported(System.IO.Path.GetExtension(sf.Path))))
+                {
+                    await AddImageAsync(f.Path, n == 0 ? null : new Point(60 + 30 * n, _scrollY + 60 + 30 * n));
+                    n++;
+                }
+                if (n > 0) return;
+            }
+            if (view.Contains(StandardDataFormats.Bitmap))
+            {
+                var reference = await view.GetBitmapAsync();
+                using var stream = await reference.OpenReadAsync();
+                var saved = await ImageImporter.SavePngAsync(stream, _media);
+                AddImageObject(saved.Name, "Zwischenablage.png", saved.W, saved.H, null);
+                return;
+            }
+            StatusText.Text = "In der Zwischenablage ist kein Bild.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Zwischenablage: " + ex.Message;
+        }
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "Bild einfuegen";
+        }
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        var pos = e.GetPosition(Viewport);
+        var items = await e.DataView.GetStorageItemsAsync();
+        var i = 0;
+        foreach (var f in items.OfType<StorageFile>())
+        {
+            await AddImageAsync(f.Path, new Point(pos.X + 30 * i, pos.Y + _scrollY + 30 * i));
+            i++;
+        }
+    }
+
+    private void OnObjectToggle(object sender, RoutedEventArgs e)
+    {
+        if (ObjectToggle.IsChecked == true)
+            StatusText.Text = "Objekte verschieben: Objekt anklicken und ziehen, orangefarbenes Quadrat unten rechts = Groesse. Schreiben ist ausgeschaltet.";
+        else
+            DeselectObject();
+    }
+
+    private void SelectObject(long id)
+    {
+        var o = _objects.FirstOrDefault(x => x.Id == id);
+        if (o is null) return;
+        ClearEditor();
+        _selectedObjectId = id;
+        ObjectPanel.Visibility = Visibility.Visible;
+        var data = o.DataNode();
+        ObjectLabel.Text = o.Kind == "image"
+            ? "Bild: " + (data["name"]?.GetValue<string>() ?? "")
+            : "Koerper: " + SolidName(data["type"]?.GetValue<string>());
+        _updatingUi = true;
+        ObjAlignBox.SelectedIndex = o.Align switch { "left" => 1, "center" => 2, "right" => 3, _ => 0 };
+        _updatingUi = false;
+        ObjSolidPanel.Visibility = o.Kind == "solid" ? Visibility.Visible : Visibility.Collapsed;
+        DrawOverlay();
+    }
+
+    private void DeselectObject()
+    {
+        _selectedObjectId = null;
+        ObjectPanel.Visibility = Visibility.Collapsed;
+        DrawOverlay();
+    }
+
+    /// <summary>Nach jeder Aenderung an Objekten: Liste, Auswahl, Rahmen und Praesentation aktualisieren.</summary>
+    private void OnObjectsChanged()
+    {
+        _objects = _store.Objects(_page);
+        if (_selectedObjectId is long sid && _objects.All(o => o.Id != sid)) DeselectObject();
+        DrawOverlay();
+        _ = RefreshPreviewAsync();
+    }
+
+    private void ObjectPress(PointerRoutedEventArgs e)
+    {
+        var p = PagePos(e);
+        var sel = _selectedObjectId is long sid ? _objects.FirstOrDefault(x => x.Id == sid) : null;
+        if (sel is not null && Math.Abs(p.X - (sel.X + sel.W)) <= 14 && Math.Abs(p.Y - (sel.Y + sel.H)) <= 14)
+        {
+            _objDrag = (sel.Id, true, p, sel.X, sel.Y, sel.W, sel.H);   // Griff: Groesse aendern
+            _dragBox = (sel.X, sel.Y, sel.W, sel.H);
+            return;
+        }
+        var hit = _objects.LastOrDefault(o => p.X >= o.X && p.X <= o.X + o.W && p.Y >= o.Y && p.Y <= o.Y + o.H);
+        if (hit is null)
+        {
+            DeselectObject();
+            Viewport.ReleasePointerCapture(e.Pointer);
+            return;
+        }
+        SelectObject(hit.Id);
+        _objDrag = (hit.Id, false, p, hit.X, hit.Y, hit.W, hit.H);
+        _dragBox = (hit.X, hit.Y, hit.W, hit.H);
+    }
+
+    private void ObjectMove(PointerRoutedEventArgs e)
+    {
+        if (_objDrag is null) return;
+        var d = _objDrag.Value;
+        var p = PagePos(e);
+        double x = d.X, y = d.Y, w = d.W, h = d.H;
+        if (d.Resize)
+        {
+            w = Math.Max(40, d.W + (p.X - d.Start.X));
+            h = w * d.H / d.W;   // Seitenverhaeltnis bleibt
+        }
+        else
+        {
+            x = d.X + (p.X - d.Start.X);
+            y = d.Y + (p.Y - d.Start.Y);
+        }
+        _dragBox = (x, y, w, h);
+        if (_objImages.TryGetValue(d.Id, out var img))
+        {
+            Canvas.SetLeft(img, x);
+            Canvas.SetTop(img, y);
+            img.Width = w;
+            img.Height = h;
+        }
+        DrawOverlay();
+    }
+
+    private void ObjectRelease(PointerRoutedEventArgs e)
+    {
+        Viewport.ReleasePointerCapture(e.Pointer);
+        if (_objDrag is null) return;
+        var d = _objDrag.Value;
+        var box = _dragBox ?? (d.X, d.Y, d.W, d.H);
+        _objDrag = null;
+        _dragBox = null;
+        _store.SetObjectBox(d.Id, box.X, box.Y, box.W, box.H);
+        _contentBottom = Math.Max(_contentBottom, box.Y + box.H);
+        OnObjectsChanged();
+    }
+
+    private void OnObjAlignChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingUi || _selectedObjectId is not long id) return;
+        string? align = ObjAlignBox.SelectedIndex switch { 1 => "left", 2 => "center", 3 => "right", _ => null };
+        _store.SetObjectAlign(id, align);
+        OnObjectsChanged();
+    }
+
+    private void ScaleSelectedObject(double factor)
+    {
+        if (_selectedObjectId is not long id) return;
+        var o = _objects.FirstOrDefault(x => x.Id == id);
+        if (o is null) return;
+        _store.SetObjectBox(id, o.X, o.Y, o.W * factor, o.H * factor);
+        ReloadObjects();
+        OnObjectsChanged();
+        SelectObject(id);
+    }
+
+    private void OnObjBigger(object sender, RoutedEventArgs e) => ScaleSelectedObject(1.15);
+
+    private void OnObjSmaller(object sender, RoutedEventArgs e) => ScaleSelectedObject(0.87);
+
+    private void OnObjDelete(object sender, RoutedEventArgs e)
+    {
+        if (_selectedObjectId is not long id) return;
+        _store.SetObjectDeleted(id, true);   // nur ausblenden; die Datei bleibt erhalten
+        _undo.Push(('X', id));
+        DeselectObject();
+        ReloadObjects();
+        OnObjectsChanged();
+        StatusText.Text = "Objekt entfernt. Mit 'Rueckgaengig' holst du es zurueck (die Datei bleibt gespeichert).";
+    }
+
+    private async Task RotateSolidAsync(double dAz, double dEl)
+    {
+        if (_selectedObjectId is not long id) return;
+        var o = _objects.FirstOrDefault(x => x.Id == id);
+        if (o is null || o.Kind != "solid") return;
+        var d = o.DataNode();
+        d["az"] = (d["az"]?.GetValue<double>() ?? 30) + dAz;
+        d["el"] = Math.Clamp((d["el"]?.GetValue<double>() ?? 25) + dEl, 5, 85);
+        var json = d.ToJsonString();
+        _store.SetObjectData(id, json);
+        var (w, h) = await SolidSizeAsync(json, o.W);   // gleiche Breite, neues Seitenverhaeltnis
+        _store.SetObjectBox(id, o.X, o.Y, w, h);
+        ReloadObjects();
+        OnObjectsChanged();
+        SelectObject(id);
+    }
+
+    private async void OnObjRotateLeft(object sender, RoutedEventArgs e) => await RotateSolidAsync(-15, 0);
+
+    private async void OnObjRotateRight(object sender, RoutedEventArgs e) => await RotateSolidAsync(15, 0);
+
+    private async void OnObjTiltUp(object sender, RoutedEventArgs e) => await RotateSolidAsync(0, 10);
+
+    private async void OnObjTiltDown(object sender, RoutedEventArgs e) => await RotateSolidAsync(0, -10);
+
+    private async void OnObjTikz(object sender, RoutedEventArgs e)
+    {
+        if (_selectedObjectId is not long id || !_previewReady) return;
+        var o = _objects.FirstOrDefault(x => x.Id == id);
+        if (o is null || o.Kind != "solid") return;
+        try
+        {
+            var raw = await Preview.CoreWebView2.ExecuteScriptAsync(
+                "JSON.stringify(solidTikzResult(" + o.DataNode().ToJsonString() + "))");
+            var res = JsonNode.Parse(JsonSerializer.Deserialize<string>(raw)!)!.AsObject();
+            if (res["ok"]!.GetValue<bool>())
+            {
+                var package = new DataPackage();
+                package.SetText(res["text"]!.GetValue<string>());
+                Clipboard.SetContent(package);
+                StatusText.Text = "TikZ-Code kopiert. Benoetigt \\usepackage{tikz}.";
+            }
+            else
+            {
+                StatusText.Text = "TikZ nicht moeglich: " + res["error"];
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "TikZ-Fehler: " + ex.Message;
+        }
+    }
+
     // ---------------------------------------------------------------- Zeichnen, Radieren, Rueckgaengig
 
     private void ReloadCanvas()
@@ -767,9 +1211,16 @@ public sealed partial class MainWindow : Window
     {
         if (_undo.Count == 0) { StatusText.Text = "Nichts zum Rueckgaengigmachen."; return; }
         var (kind, id) = _undo.Pop();
-        if (kind == 'D') _store.EraseStrokes(new[] { id });   // gezeichneten Strich wieder ausblenden
-        else _store.RestoreGroup(id);                          // Radieren rueckgaengig
+        switch (kind)
+        {
+            case 'D': _store.EraseStrokes(new[] { id }); break;      // gezeichneten Strich wieder ausblenden
+            case 'A': _store.SetObjectDeleted(id, true); break;      // eingefuegtes Objekt wieder entfernen
+            case 'X': _store.SetObjectDeleted(id, false); break;     // entferntes Objekt zurueckholen
+            default: _store.RestoreGroup(id); break;                 // Radieren rueckgaengig
+        }
         ReloadCanvas();
+        ReloadObjects();
+        OnObjectsChanged();
         OnStrokesChanged();
         StatusText.Text = "Rueckgaengig gemacht.";
     }
@@ -803,6 +1254,7 @@ public sealed partial class MainWindow : Window
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         Viewport.CapturePointer(e.Pointer);
+        if (ObjectToggle.IsChecked == true) { ObjectPress(e); return; }
         var pp0 = e.GetCurrentPoint(Viewport);
         _erasing = EraserToggle.IsChecked == true || pp0.Properties.IsEraser;   // auch Stift-Radierende
         if (_erasing)
@@ -828,6 +1280,7 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_objDrag is not null) { ObjectMove(e); return; }
         if (_erasing) { EraseAt(PagePos(e)); return; }
         if (_current is null) return;
         AddPoint(e);
@@ -835,6 +1288,7 @@ public sealed partial class MainWindow : Window
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_objDrag is not null) { ObjectRelease(e); return; }
         if (_erasing)
         {
             _erasing = false;
